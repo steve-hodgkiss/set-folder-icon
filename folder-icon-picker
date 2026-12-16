@@ -1,0 +1,4 @@
+#!/bin/zsh
+# The command's old name. Still works for now; use set-folder-icon instead.
+echo "folder-icon-picker is now called set-folder-icon – please use that instead." >&2
+exec "${0:A:h}/set-folder-icon" "$@"

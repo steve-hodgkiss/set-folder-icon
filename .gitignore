@@ -1,0 +1,12 @@
+# Build output
+/build/
+/build.noindex/
+*.app
+/SetFolderIcon
+
+# macOS
+.DS_Store
+Icon?
+
+# Claude Code
+.claude/

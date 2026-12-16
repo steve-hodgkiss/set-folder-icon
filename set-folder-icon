@@ -1,0 +1,83 @@
+#!/bin/zsh
+# set-folder-icon – helper for the Set Folder Icon app
+#
+#   set-folder-icon setup             copy the app to ~/Applications and add the Quick Action to Finder
+#                                     (run again after each upgrade)
+#   set-folder-icon setup --copy APP  same, copying APP (used by install.sh)
+#   set-folder-icon unsetup           remove them again (keeps your icons and API key)
+#   set-folder-icon <folder>...       open the picker for these folders
+#   set-folder-icon --apply <image> | --symbol <name> | --emoji <emoji> [--colour <c>] <folder>... | --remove | --suggest
+set -euo pipefail
+SELF="${0:A}"   # this script (inside functions $0 is the function name)
+
+# Homebrew replaces this with the formula's stable opt prefix; otherwise use this script's folder.
+SHARE="@@SHARE@@"
+[[ $SHARE == @@*@@ ]] && SHARE="${SELF:h}"
+
+LINKED_APP="$HOME/Applications/Set Folder Icon.app"
+WORKFLOW_NAME="Set Folder Icon.workflow"
+SERVICE_KEY='"(null) - Set Folder Icon… - runWorkflowAsService"'
+
+usage() { sed -n '4,9p' "$SELF" | sed 's/^# \{0,1\}//'; }
+
+setup() {
+  # Homebrew keeps its copy in app.noindex, so Spotlight lists only the one in ~/Applications.
+  local source="$SHARE/app.noindex/Set Folder Icon.app"
+  [[ -d $source ]] || source="$SHARE/Set Folder Icon.app"
+  if [[ ${1:-} == --copy ]]; then source="${2:?--copy needs an app path}"; fi
+  [[ -d $source ]] || { echo "App not found at $source – build it first." >&2; exit 1; }
+  [[ -d "$SHARE/$WORKFLOW_NAME" ]] || { echo "Quick Action not found in $SHARE." >&2; exit 1; }
+
+  mkdir -p "$HOME/Applications" "$HOME/Library/Services"
+  # Only replace our own app (or the link older versions made), never anything else at that path.
+  if [[ -e $LINKED_APP || -L $LINKED_APP ]]; then
+    if [[ -L $LINKED_APP ]] || [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$LINKED_APP/Contents/Info.plist" 2>/dev/null)" == local.folder-icon-picker ]]; then
+      rm -rf "$LINKED_APP"
+    else
+      echo "Something else is already at $LINKED_APP – not replacing it." >&2; exit 1
+    fi
+  fi
+  # Before v1.3 the app was called "Folder Icon Picker": remove that copy (only if it's ours).
+  local old_app="$HOME/Applications/Folder Icon Picker.app"
+  if [[ -L $old_app ]] || [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$old_app/Contents/Info.plist" 2>/dev/null)" == local.folder-icon-picker ]]; then
+    rm -rf "$old_app"
+    echo "Removed the old Folder Icon Picker app (now called Set Folder Icon)."
+  fi
+  # A real copy, not a link, so Spotlight and Launchpad list it.
+  ditto "$source" "$LINKED_APP"
+  echo "App:          $LINKED_APP (version $(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$LINKED_APP/Contents/Info.plist" 2>/dev/null))"
+
+  rm -rf "$HOME/Library/Services/$WORKFLOW_NAME"
+  cp -R "$SHARE/$WORKFLOW_NAME" "$HOME/Library/Services/"
+  # Show it in Finder's right-click Quick Actions menu and preview pane.
+  defaults write pbs NSServicesStatus -dict-add "$SERVICE_KEY" \
+    '<dict><key>presentation_modes</key><dict><key>ContextMenu</key><true/><key>FinderPreview</key><true/><key>ServicesMenu</key><true/><key>TouchBar</key><true/></dict></dict>'
+  /System/Library/CoreServices/pbs -update 2>/dev/null || true
+  echo "Quick Action: right-click a folder → Quick Actions → Set Folder Icon…"
+  echo "(If it doesn't appear, relaunch Finder: Option-right-click Finder in the Dock → Relaunch.)"
+}
+
+unsetup() {
+  if [[ -L $LINKED_APP ]] || [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$LINKED_APP/Contents/Info.plist" 2>/dev/null)" == local.folder-icon-picker ]]; then
+    rm -rf "$LINKED_APP"
+  fi
+  rm -rf "$HOME/Library/Services/$WORKFLOW_NAME"
+  /System/Library/CoreServices/pbs -update 2>/dev/null || true
+  echo "Removed the app and Quick Action. Your Mac Icons folder and API key were left alone."
+  echo "To delete the API key: security delete-generic-password -s FolderIconPicker -a macosicons-api-key"
+}
+
+case "${1:-}" in
+  setup)   shift; setup "$@" ;;
+  unsetup) unsetup ;;
+  ""|-h|--help|help) usage ;;
+  *)
+    # Prefer your ~/Applications copy, so macOS doesn't register Homebrew's as a second app.
+    BIN="$LINKED_APP/Contents/MacOS/SetFolderIcon"
+    [[ -x $BIN ]] || BIN="$SHARE/app.noindex/Set Folder Icon.app/Contents/MacOS/SetFolderIcon"
+    [[ -x $BIN ]] || BIN="$SHARE/Set Folder Icon.app/Contents/MacOS/SetFolderIcon"
+    if [[ ${1:-} == --* ]]; then exec "$BIN" "$@"; fi
+    # Folders: open the picker as a normal app.
+    exec open -n -a "${BIN:h:h:h}" --args "${@:A}"
+    ;;
+esac
