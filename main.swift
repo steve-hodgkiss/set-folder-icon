@@ -313,6 +313,30 @@ func setCustomIconFlag(_ on: Bool, on url: URL) -> Bool {
     return writeAttribute(finderInfoAttribute, info, to: url)
 }
 
+/// For DMG installs: the first time the app runs, add its Quick Action to Finder, as `set-folder-icon setup` does.
+/// Returns true if it was added now. An existing Quick Action is left alone.
+func installQuickActionIfNeeded() -> Bool {
+    let fm = FileManager.default
+    let dest = fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Services/Set Folder Icon.workflow")
+    guard !fm.fileExists(atPath: dest.path),
+          let source = Bundle.main.url(forResource: "Set Folder Icon", withExtension: "workflow") else { return false }
+    do {
+        try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.copyItem(at: source, to: dest)
+    } catch { return false }
+    // Show it in Finder's right-click Quick Actions menu and preview pane.
+    let key = "(null) - Set Folder Icon\u{2026} - runWorkflowAsService"
+    var status = (CFPreferencesCopyAppValue("NSServicesStatus" as CFString, "pbs" as CFString) as? [String: Any]) ?? [:]
+    status[key] = ["presentation_modes": ["ContextMenu": true, "FinderPreview": true, "ServicesMenu": true, "TouchBar": true]]
+    CFPreferencesSetAppValue("NSServicesStatus" as CFString, status as CFDictionary, "pbs" as CFString)
+    CFPreferencesAppSynchronize("pbs" as CFString)
+    let update = Process()
+    update.executableURL = URL(fileURLWithPath: "/System/Library/CoreServices/pbs")
+    update.arguments = ["-update"]
+    try? update.run()
+    return true
+}
+
 /// Whether a folder has its own icon: an image, or a symbol or emoji, set by Finder or by us.
 func hasCustomIcon(_ url: URL) -> Bool {
     if let info = readAttribute(finderInfoAttribute, of: url), info.count == 32, info[8] & 0x04 != 0 { return true }
@@ -2838,6 +2862,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = makeMenu()
         DecorationPreviews.removeStale()
+        let addedQuickAction = installQuickActionIfNeeded()
         var folders = initialFolders
         if folders.isEmpty {
             NSApp.activate(ignoringOtherApps: true)
@@ -2846,7 +2871,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             panel.canChooseDirectories = true
             panel.allowsMultipleSelection = true
             panel.prompt = "Choose"
-            panel.message = "Choose the folders to change the icon of"
+            panel.message = addedQuickAction
+                ? "Set Folder Icon is ready: right-click any folder in Finder and choose Quick Actions → Set Folder Icon…  Or choose folders here."
+                : "Choose the folders to change the icon of"
             guard panel.runModal() == .OK else { NSApp.terminate(nil); return }
             folders = validFolders(panel.urls.map(\.path))
             guard !folders.isEmpty else { NSApp.terminate(nil); return }

@@ -35,6 +35,9 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
+# The Quick Action travels inside the app, so a DMG install can add it to Finder on first launch.
+ditto "Set Folder Icon.workflow" "$APP/Contents/Resources/Set Folder Icon.workflow"
+
 # App icon: icon/AppIcon.icns (made by icon/make-icon.swift); the system folder icon if it's missing.
 ICON=icon/AppIcon.icns
 [[ -f $ICON ]] || ICON=/System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/GenericFolderIcon.icns

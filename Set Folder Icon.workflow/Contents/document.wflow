@@ -59,7 +59,7 @@
 				<key>ActionParameters</key>
 				<dict>
 					<key>COMMAND_STRING</key>
-					<string>open -n -a "$HOME/Applications/Set Folder Icon.app" --args "$@"</string>
+					<string>app="$HOME/Applications/Set Folder Icon.app"; [ -d "$app" ] || app="/Applications/Set Folder Icon.app"; open -n -a "$app" --args "$@"</string>
 					<key>CheckedForUserDefaultShell</key>
 					<true/>
 					<key>inputMethod</key>

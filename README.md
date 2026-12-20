@@ -28,7 +28,15 @@ Previously called Folder Icon Picker. If you installed it under that name, `brew
 
 ## Install
 
-With Homebrew:
+### Download
+
+Download **SetFolderIcon-<version>.dmg** from the [latest release](https://github.com/steve-hodgkiss/set-folder-icon/releases/latest), open it and drag the app into Applications. Open the app once: it adds the Quick Action to Finder.
+
+The app isn't notarised by Apple, so the first time macOS says it can't check it for malicious software. Click **Done**, then go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. You only need to do this once per version.
+
+### Homebrew
+
+No security prompt, and updates with one command:
 
 ```bash
 brew install steve-hodgkiss/tap/set-folder-icon
@@ -41,7 +49,7 @@ set-folder-icon setup
 brew upgrade set-folder-icon && set-folder-icon setup
 ```
 
-From source:
+### From source
 
 ```bash
 git clone https://github.com/steve-hodgkiss/set-folder-icon.git
@@ -49,7 +57,7 @@ cd set-folder-icon
 ./install.sh
 ```
 
-The app is built on your Mac, so there's no Gatekeeper warning or admin password. If the Quick Action is missing, relaunch Finder by Option-right-clicking it in the Dock.
+Homebrew and source installs build the app on your Mac, so there's no security prompt or admin password. If the Quick Action is missing, relaunch Finder by Option-right-clicking it in the Dock.
 
 ### API key
 

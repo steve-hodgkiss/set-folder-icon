@@ -10,3 +10,6 @@ Icon?
 
 # Claude Code
 .claude/
+
+# Disk images from make-dmg.sh
+*.dmg
