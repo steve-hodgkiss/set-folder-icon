@@ -35,11 +35,6 @@ for _ in {1..30}; do   # wait (up to 15 seconds) for Finder to notice the disk
   [[ "$(osascript -e "tell application \"Finder\" to exists disk \"$NAME\"" 2>/dev/null)" == true ]] && break
   sleep 0.5
 done
-# The disk's own icon is the app icon. It's copied onto the opened disk (a copy made before
-# hdiutil create got lost), then the disk is marked as having a custom icon.
-cp icon/AppIcon.icns "$MOUNT/.VolumeIcon.icns"
-SetFile -a C "$MOUNT" || xattr -wx com.apple.FinderInfo "0000000000000000040000000000000000000000000000000000000000000000" "$MOUNT"
-GetFileInfo -a "$MOUNT" | grep -q C || echo "Warning: the disk's custom icon didn't take." >&2
 # The window: 640 × 400, no toolbar, big icons on either end of the background's arrow.
 if ! osascript <<LAYOUT
 tell application "Finder"
@@ -67,7 +62,16 @@ LAYOUT
 then
   echo "Couldn't lay out the window (is Terminal allowed to control Finder?). The DMG will still work." >&2
 fi
+# The disk's own icon is the app icon. Set last, once Finder has finished with the window:
+# an icon set before the layout was gone from the finished DMG.
+cp icon/AppIcon.icns "$MOUNT/.VolumeIcon.icns"
+SetFile -a C "$MOUNT" || xattr -wx com.apple.FinderInfo "0000000000000000040000000000000000000000000000000000000000000000" "$MOUNT"
 sync
+if [[ -f "$MOUNT/.VolumeIcon.icns" ]] && GetFileInfo -a "$MOUNT" | grep -q C; then
+  echo "Disk icon: set"
+else
+  echo "Warning: the disk's custom icon didn't take." >&2
+fi
 hdiutil detach -quiet "$DEVICE"
 hdiutil convert -quiet "$RW" -format UDZO -imagekey zlib-level=9 -o "$WORK/$DMG"
 codesign --force --sign - "$WORK/$DMG"
