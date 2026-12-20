@@ -26,8 +26,6 @@ ln -s /Applications "$STAGE/Applications"
 swift make-dmg-background.swift "$WORK/1x.png" 1
 swift make-dmg-background.swift "$WORK/2x.png" 2
 tiffutil -cathidpicheck "$WORK/1x.png" "$WORK/2x.png" -out "$STAGE/.background/background.tiff" 2>/dev/null
-# The disk's own icon is the app icon.
-cp icon/AppIcon.icns "$STAGE/.VolumeIcon.icns"
 
 RW="$WORK/rw.dmg"
 hdiutil create -quiet -volname "$NAME" -srcfolder "$STAGE" -fs HFS+ -format UDRW -ov "$RW"
@@ -37,8 +35,11 @@ for _ in {1..30}; do   # wait (up to 15 seconds) for Finder to notice the disk
   [[ "$(osascript -e "tell application \"Finder\" to exists disk \"$NAME\"" 2>/dev/null)" == true ]] && break
   sleep 0.5
 done
-# Tell Finder the disk has a custom icon.
-SetFile -a C "$MOUNT" 2>/dev/null || xattr -wx com.apple.FinderInfo "0000000000000000040000000000000000000000000000000000000000000000" "$MOUNT"
+# The disk's own icon is the app icon. It's copied onto the opened disk (a copy made before
+# hdiutil create got lost), then the disk is marked as having a custom icon.
+cp icon/AppIcon.icns "$MOUNT/.VolumeIcon.icns"
+SetFile -a C "$MOUNT" || xattr -wx com.apple.FinderInfo "0000000000000000040000000000000000000000000000000000000000000000" "$MOUNT"
+GetFileInfo -a "$MOUNT" | grep -q C || echo "Warning: the disk's custom icon didn't take." >&2
 # The window: 640 × 400, no toolbar, big icons on either end of the background's arrow.
 if ! osascript <<LAYOUT
 tell application "Finder"
