@@ -6,6 +6,7 @@ cd "${0:A:h}"
 
 OUT="${1:-build.noindex}"   # .noindex: keeps test builds out of Spotlight and Launchpad
 VERSION="$(<VERSION)"
+MIN_MACOS=13.0
 # Build and sign in a temporary folder: iCloud Drive keeps adding file metadata
 # that codesign rejects, so the finished app is copied to $OUT afterwards.
 WORK="$(mktemp -d "${FIP_BUILD_TMP:-${TMPDIR:-/tmp}}/fip-build.XXXXXX")"
@@ -14,7 +15,8 @@ APP="$WORK/Set Folder Icon.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 echo "Building Set Folder Icon $VERSION…"
-swiftc -O -swift-version 5 -o "$APP/Contents/MacOS/SetFolderIcon" main.swift
+# Without a target the app would only open on this Mac's version of macOS or later.
+swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos$MIN_MACOS" -o "$APP/Contents/MacOS/SetFolderIcon" main.swift
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -29,7 +31,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleVersion</key><string>$VERSION</string>
   <key>CFBundleShortVersionString</key><string>$VERSION</string>
-  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>LSMinimumSystemVersion</key><string>$MIN_MACOS</string>
   <key>NSHighResolutionCapable</key><true/>
 </dict>
 </plist>

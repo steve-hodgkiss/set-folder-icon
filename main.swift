@@ -14,6 +14,10 @@ import Security
 #if canImport(FoundationModels)
 import FoundationModels
 #endif
+// Custom emoji need the macOS 27 SDK (Image Playground 198); older ones build without them.
+#if canImport(ImagePlayground, _version: 198)
+import ImagePlayground
+#endif
 
 // MARK: - Settings
 
@@ -435,19 +439,26 @@ enum DecorationPreviews {
         .appendingPathComponent("SetFolderIcon-previews-\(ProcessInfo.processInfo.processIdentifier)", isDirectory: true)
     static var counter = 0
 
-    static func image(for decoration: FolderDecoration, colour: FolderColour) -> NSImage? {
+    /// A folder in this colour with a symbol or emoji on it, or a plain one if `decoration` is nil.
+    static func image(for decoration: FolderDecoration?, colour: FolderColour, side: CGFloat = 256) -> NSImage? {
         counter += 1   // a new folder each time, so macOS never shows a cached icon
         let folder = dir.appendingPathComponent("p\(counter)", isDirectory: true)
         guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)) != nil,
-              decorate([folder], with: decoration, colour: colour).isEmpty else { return nil }
+              decoration.map({ decorate([folder], with: $0, colour: colour).isEmpty }) ?? plainFolder(folder, colour: colour) else { return nil }
         let icon = NSWorkspace.shared.icon(forFile: folder.path)
-        let size = NSSize(width: 256, height: 256)
+        let size = NSSize(width: side, height: side)
         let image = NSImage(size: size)   // draw now, so the preview doesn't depend on the scratch folder
         image.lockFocus()
         icon.draw(in: NSRect(origin: .zero, size: size))
         image.unlockFocus()
         try? FileManager.default.removeItem(at: folder)
         return image
+    }
+    /// macOS only draws a folder in its tag's colour if it has a symbol or emoji; a space counts, and shows nothing.
+    private static func plainFolder(_ folder: URL, colour: FolderColour) -> Bool {
+        guard colour != .none else { return true }
+        return writeAttribute(decorationAttribute, Data(#"{"emoji":" "}"#.utf8), to: folder)
+            && setCustomIconFlag(true, on: folder) && setColourTag(colour, on: folder)
     }
     static func cleanUp() { try? FileManager.default.removeItem(at: dir) }
 
@@ -463,6 +474,117 @@ enum DecorationPreviews {
         }
     }
 }
+
+// MARK: - Custom emoji (Apple Intelligence's Image Playground)
+
+/// The largest picture in an image file. A custom emoji holds the same picture at several sizes.
+func largestImage(in data: Data) -> CGImage? {
+    guard data.count <= Limits.iconBytes, let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+    return (0..<min(CGImageSourceGetCount(source), 32))
+        .filter {
+            let info = CGImageSourceCopyPropertiesAtIndex(source, $0, nil) as? [CFString: Any]
+            return [kCGImagePropertyPixelWidth, kCGImagePropertyPixelHeight].allSatisfy {
+                (1...Limits.maxPixels).contains(info?[$0] as? Int ?? 0)
+            }
+        }
+        .compactMap { CGImageSourceCreateImageAtIndex(source, $0, nil) }
+        .max { $0.width < $1.width }
+}
+
+/// A folder in the given colour with a custom emoji on the front. macOS can only store standard emoji
+/// on a folder, so this is drawn as a picture, `side` pixels square.
+@MainActor
+func folderImage(withEmoji emoji: CGImage, colour: FolderColour, side: Int) -> NSBitmapImageRep? {
+    let S = CGFloat(side)
+    let folder = DecorationPreviews.image(for: nil, colour: colour, side: S) ?? NSWorkspace.shared.icon(for: .folder)
+    guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side, bitsPerSample: 8,
+                                     samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                                     bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+    let k = S * 0.46 / CGFloat(max(emoji.width, emoji.height))
+    let size = NSSize(width: CGFloat(emoji.width) * k, height: CGFloat(emoji.height) * k)
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    NSGraphicsContext.current?.imageInterpolation = .high
+    folder.draw(in: NSRect(x: 0, y: 0, width: S, height: S))
+    NSImage(cgImage: emoji, size: size).draw(in: NSRect(x: (S - size.width) / 2, y: S * 0.445 - size.height / 2,
+                                                        width: size.width, height: size.height))
+    NSGraphicsContext.restoreGraphicsState()
+    return rep
+}
+
+/// Whether this Mac can make custom emoji: macOS 27 with Apple Intelligence on.
+@MainActor
+var canCreateEmoji: Bool {
+    #if canImport(ImagePlayground, _version: 198)
+    if #available(macOS 27.0, *) { return ImagePlaygroundViewController.isAvailable }
+    #endif
+    return false
+}
+
+/// Opens a view controller as a sheet on a window that has no view controller of its own.
+@MainActor
+final class SheetHost: NSViewController {
+    override func loadView() { view = NSView(frame: .zero) }
+
+    func present(_ sheet: NSViewController, in window: NSWindow) {
+        window.contentView?.addSubview(view)
+        presentAsSheet(sheet)
+    }
+
+    /// Close the sheet, then call `done` once it has gone. Our view stays in the window until then.
+    func close(_ sheet: NSViewController, done: @escaping () -> Void) {
+        let sheetWindow = sheet.isViewLoaded ? sheet.view.window : nil
+        if presentedViewControllers?.contains(sheet) == true { dismiss(sheet) }
+        Task { @MainActor in
+            for _ in 0..<20 where sheetWindow?.isVisible == true { try? await Task.sleep(nanoseconds: 50_000_000) }
+            if let sheetWindow, sheetWindow.isVisible {   // still there after a second: close it directly
+                sheetWindow.sheetParent?.endSheet(sheetWindow)
+                sheetWindow.orderOut(nil)
+            }
+            self.view.removeFromSuperview()
+            done()
+        }
+    }
+}
+
+#if canImport(ImagePlayground, _version: 198)
+/// Shows Apple's Image Playground window for one custom emoji.
+@available(macOS 27.0, *)
+@MainActor
+final class EmojiMaker: NSObject, ImagePlaygroundViewController.Delegate {
+    /// Apple's window opens as a sheet from a view controller; this one's empty view sits in our window.
+    private let host = SheetHost()
+    private var finish: ((_ emoji: Data?, _ name: String?) -> Void)?
+
+    /// `finish` gets the emoji and its description, or nil if cancelled.
+    func open(for subject: String, in window: NSWindow, finish: @escaping (Data?, String?) -> Void) {
+        self.finish = finish
+        let playground = ImagePlaygroundViewController()
+        playground.delegate = self
+        playground.concepts = subject.isEmpty ? [] : [.text(subject)]
+        playground.allowedGenerationStyles = [.emoji]
+        playground.selectedGenerationStyle = .emoji
+        var options = ImagePlaygroundOptions()
+        options.personalization = .disabled   // no people from Photos
+        playground.options = options
+        host.present(playground, in: window)
+    }
+
+    private func close(_ playground: ImagePlaygroundViewController, _ emoji: Data?, _ name: String?) {
+        // Always close, even on a second click, but hand over the result only once.
+        let finish = self.finish
+        self.finish = nil
+        host.close(playground) { finish?(emoji, name) }
+    }
+    func imagePlaygroundViewController(_ playground: ImagePlaygroundViewController, didCreate glyph: NSAdaptiveImageGlyph) {
+        close(playground, glyph.imageContent, glyph.contentDescription)
+    }
+    func imagePlaygroundViewController(_ playground: ImagePlaygroundViewController, didCreateImageAt url: URL) {
+        close(playground, (try? Data(contentsOf: url)) ?? Data(), nil)
+    }
+    func imagePlaygroundViewControllerDidCancel(_ playground: ImagePlaygroundViewController) { close(playground, nil, nil) }
+}
+#endif
 
 /// Turn a folder name like "01 - Projects_2025" into a search term like "Projects".
 func searchTerm(for folder: URL) -> String {
@@ -714,6 +836,7 @@ enum IconSource {
     case local(URL)
     case remote(icns: URL, thumbnail: URL?)
     case decoration(FolderDecoration)
+    case customEmoji(CGImage)
 }
 
 final class Candidate {
@@ -1642,6 +1765,8 @@ final class PickerController: NSObject, NSWindowDelegate, NSCollectionViewDataSo
     var library: [Candidate] = []
     /// SF Symbols and emoji for the folder or search (middle section), and the colour to give the folder.
     var decorations: [Candidate] = []
+    /// Custom emoji made in this window, newest first. They stay at the front of the section.
+    var madeEmoji: [Candidate] = []
     var decorationsQuery: String??
     var decorationsTask: Task<Void, Never>?
     /// Your Finder tags. Only the ones you switch on or off change; the folders' other tags stay.
@@ -1661,6 +1786,8 @@ final class PickerController: NSObject, NSWindowDelegate, NSCollectionViewDataSo
     let tagPopover = NSPopover()
     var filtersButton: Pill!
     var generateButton: Pill!
+    var emojiButton: Pill!
+    var emojiMaker: AnyObject?
     /// Library tab: Smart/Exact lives in this menu (on the macOSicons tab it's in Filters).
     var searchModeButton: Pill!
     var generating = false
@@ -1780,6 +1907,9 @@ final class PickerController: NSObject, NSWindowDelegate, NSCollectionViewDataSo
         generateButton = Pill("Generate", symbolName: "wand.and.stars", tint: .systemGray, kind: .momentary,
                               target: self, action: #selector(generateClicked(_:)))
         generateButton.toolTip = "Create new folder icons with macOSicons’ AI (uses your AI allowance)"
+        emojiButton = Pill("Create Emoji", symbolName: "wand.and.stars", tint: .systemGray, kind: .momentary,
+                           target: self, action: #selector(createEmojiClicked(_:)))
+        emojiButton.toolTip = "Create a custom emoji for the folder with Apple Intelligence (Apple sets a daily limit). If Done doesn’t respond, click Cancel and try again."
         searchModeButton = Pill(settings.smart ? "Smart" : "Exact", symbolName: "line.3.horizontal.decrease", tint: .systemGray,
                                 kind: .momentary, target: self, action: #selector(showSearchMode(_:)))
         searchModeButton.toolTip = "Smart finds related icons too; Exact matches names only"
@@ -1950,7 +2080,7 @@ final class PickerController: NSObject, NSWindowDelegate, NSCollectionViewDataSo
     // MARK: Tabs
 
     func showOptions(for tab: Int) {
-        optionsRow.setViews(tab == 1 ? [] : tab == 2 ? [filtersButton, generateButton] : [searchModeButton], in: .leading)
+        optionsRow.setViews(tab == 1 ? (canCreateEmoji ? [emojiButton] : []) : tab == 2 ? [filtersButton, generateButton] : [searchModeButton], in: .leading)
     }
 
     @objc func tabClicked(_ sender: Pill) { selectTab(sender.tag) }
@@ -2009,6 +2139,42 @@ final class PickerController: NSObject, NSWindowDelegate, NSCollectionViewDataSo
         case 1: setStatus("Symbols from macOS’s SF Symbols and Apple Intelligence  ·  double-click to apply", busy: false)
         default: break
         }
+    }
+
+    // MARK: Custom emoji (Symbols & Emoji tab)
+
+    @objc func createEmojiClicked(_ sender: Pill) {
+        #if canImport(ImagePlayground, _version: 198)
+        guard #available(macOS 27.0, *), emojiMaker == nil else { return }
+        let typed = searchField.stringValue.trimmingCharacters(in: .whitespaces)
+        let subject = cleanText(typed.isEmpty ? (folders.first?.lastPathComponent ?? "") : typed, max: 100) ?? ""
+        let maker = EmojiMaker()
+        emojiMaker = maker
+        maker.open(for: subject, in: window) { [weak self] data, name in
+            guard let self else { return }
+            self.emojiMaker = nil
+            guard let data else {
+                // Apple's Done button sometimes does nothing (macOS 27.3.1): its window makes the emoji but never
+                // hands it over, mostly for the first one after launch. Cancel is the only way out.
+                self.setStatus("No emoji added  ·  if Apple’s Done button didn’t respond, trying again usually works", busy: false); return
+            }
+            guard let emoji = largestImage(in: data) else {
+                self.setStatus("Apple Intelligence didn’t return a usable emoji – please try again.", busy: false); return
+            }
+            let title = [cleanText(name, max: 60), subject].compactMap { $0 }.first { !$0.isEmpty } ?? "Custom emoji"
+            let made = Candidate(name: title, detail: "Custom emoji", source: .customEmoji(emoji))
+            made.notes = ["Made with Apple Intelligence", "Saved to your library when you apply it"]
+            self.madeEmoji.insert(made, at: 0)
+            self.decorations.insert(made, at: 0)
+            self.collectionView.reloadSections(IndexSet(integer: 1))
+            self.updateTabTitles()
+            self.updateEmpty()
+            self.collectionView.selectionIndexPaths = [IndexPath(item: 0, section: 1)]
+            self.updatePreview(); self.updateApplyButton()
+            self.loadThumbnail(made)
+            self.setStatus("Created a custom emoji  ·  double-click to apply", busy: false)
+        }
+        #endif
     }
 
     // MARK: AI generation (macOSicons tab)
@@ -2377,7 +2543,7 @@ final class PickerController: NSObject, NSWindowDelegate, NSCollectionViewDataSo
         decorationsTask = Task { @MainActor in
             let found = await suggestDecorations(for: folder, searchedFor: query)
             guard !Task.isCancelled, self.decorationsQuery == .some(query?.lowercased()) else { return }
-            self.decorations = found.map {
+            self.decorations = self.madeEmoji + found.map {
                 let c = Candidate(name: $0.displayName, detail: $0.kind == .sym ? "SF Symbol" : "Emoji \($0.value)", source: .decoration($0))
                 c.notes = [$0.kind == .sym ? "SF Symbol “\($0.value)”" : "Emoji \($0.value)",
                            "Tags with a colour also colour the folder"]
@@ -2567,6 +2733,10 @@ final class PickerController: NSObject, NSWindowDelegate, NSCollectionViewDataSo
                 }
             case .decoration(let decoration):
                 image = DecorationPreviews.image(for: decoration, colour: self.colour)
+            case .customEmoji(let emoji):
+                if let rep = folderImage(withEmoji: emoji, colour: self.colour, side: 256) {
+                    image = NSImage(size: rep.size); image?.addRepresentation(rep)
+                }
             }
             candidate.image = image ?? NSWorkspace.shared.icon(for: .folder)
             for section in 0...2 {
@@ -2703,6 +2873,11 @@ final class PickerController: NSObject, NSWindowDelegate, NSCollectionViewDataSo
                         throw AppError("That download wasn’t a valid icon, so it was discarded.")
                     }
                     _ = try saveToLibrary(data, name: candidate.name, kind: kind)
+                    try self.apply(image)
+                case .customEmoji(let emoji):
+                    guard let png = folderImage(withEmoji: emoji, colour: self.colour, side: 1024)?.representation(using: .png, properties: [:]),
+                          let image = safeImage(from: png) else { throw AppError("Couldn’t draw that emoji on a folder.") }
+                    _ = try saveToLibrary(png, name: "Folder \(candidate.name)", kind: .png)
                     try self.apply(image)
                 case .decoration(let decoration):
                     let failures = decorate(self.folders, with: decoration, colour: nil) + self.applyTagChanges()
