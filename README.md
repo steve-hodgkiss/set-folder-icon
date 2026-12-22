@@ -9,7 +9,7 @@ Change folder icons from Finder. Right-click a folder, choose **Quick Actions â†
 - **Library** shows icons from *iCloud Drive/Mac Icons* or another folder set in Settings.
 - **Symbols & Emoji** puts an SF Symbol or emoji on a standard folder, the same as Finder's Customise Folder.
 - **macOSicons** searches [macosicons.com](https://macosicons.com) and saves any icon you use to your library.
-- **Create Emoji** (on the Symbols & Emoji tab) opens Apple's Image Playground to make a custom emoji for the folder. It needs no API key, but Apple sets a daily limit and makes the emoji on its servers, so your description is sent to Apple. The finished folder icon is saved to your library when you apply it. Its colour is part of the picture, so changing the folder's tags later doesn't recolour it. Apple's **Done** button sometimes doesn't respond, usually for the first emoji after you open the app. Click **Cancel** and create another, which usually works.
+- **Pick or Generate Emoji** (on the Symbols & Emoji tab) opens the macOS emoji picker. Choose any emoji, pick a Genmoji you've already made, or create a new one with Apple Intelligence. A Genmoji folder is saved to your library as a picture when you apply it, so changing the folder's tags later doesn't recolour it.
 - **Generate** (on the macOSicons tab) uses macOSicons' AI to draw new folder icons from a description. It shows how many generations you have left before it runs, and saves the results to your library. Each icon uses one AI generation from your macOSicons plan.
 - **Ideas** uses Apple Intelligence on your Mac to suggest other things to search for related to the folder name or search text.
 - **Smart** search also finds related icons, so "car" finds "BMW". **Exact** matches names only. Switch between them in the Filters menu (or the Smart/Exact menu on the Library tab).
@@ -21,7 +21,7 @@ The Settings menu (cog icon) has the API key, library folder and About.
 
 ## Requirements
 
-- macOS 13 or later. Ideas and Smart library search need macOS 26 with Apple Intelligence. Create Emoji needs macOS 27 with Apple Intelligence.
+- macOS 13 or later. Ideas and Smart library search need macOS 26 with Apple Intelligence. Pick or Generate Emoji needs macOS 15, and Apple Intelligence to make new Genmoji.
 - Xcode Command Line Tools (`xcode-select --install`)
 - For online search, a free [macOSicons](https://macosicons.com) account and API key
 
