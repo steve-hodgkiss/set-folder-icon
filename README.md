@@ -87,11 +87,9 @@ Newer versions of macOS don't let other apps read your tag colours. Right-click 
 
 ## Security
 
-- No admin rights, no background process, hardened runtime.
-- The API key stays in the Keychain and is only sent to `api.macosicons.com`.
-- Downloads are https only, size-limited, and checked to be real images before they're saved.
-- Files are only written to your library folder. System folders and app bundles are refused.
-- Apple Intelligence suggestions are only used as search text and are checked against real symbol names, emoji and file names.
+No admin rights, no background process, and the API key stays in your Keychain. [Security](SECURITY.md) covers what the app can get at, what it sends and what it checks.
+
+If you've found a security problem, don't open an issue. Use [Report a vulnerability](https://github.com/steve-hodgkiss/set-folder-icon/security/advisories/new) so it stays private until it's fixed. For anything else, [open an issue](https://github.com/steve-hodgkiss/set-folder-icon/issues).
 
 ## Uninstall
 
